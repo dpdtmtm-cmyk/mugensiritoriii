@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>しりとり∞</title>
+<link rel="manifest" href="manifest.json">
+
+<style>
+body{
+  background:#0d0d0d;
+  color:#fff;
+  font-family:sans-serif;
+  margin:0;
+  padding:20px;
+}
+
+button{
+  background:#0d0d0d;
+  color:#ff9500;
+  border:1px solid #ff9500;
+  padding:8px 12px;
+  margin:5px;
+  border-radius:6px;
+}
+
+input{
+  background:#222;
+  color:#fff;
+  border:1px solid #555;
+  padding:8px;
+  margin:5px;
+  width:80%;
+}
+
+#menu{
+  position:fixed;
+  left:-240px;
+  top:0;
+  width:220px;
+  height:100%;
+  background:#000;
+  padding:20px;
+  transition:.3s;
+}
+
+#menu.open{
+  left:0;
+}
+
+#menuClose{
+  font-size:26px;
+  color:#ff9500;
+  cursor:pointer;
+  text-align:right;
+  margin:-10px 0 10px 0;
+}
+
+#wordList{
+  max-height:200px;
+  overflow-y:auto;
+  border:1px solid #555;
+  padding:10px;
+}
+</style>
+</head>
+
+<body>
+
+<!-- ハンバーガー -->
+<div onclick="toggleMenu()" style="font-size:28px;cursor:pointer;">☰</div>
+
+<!-- メニュー -->
+<div id="menu">
+  <div id="menuClose" onclick="toggleMenu()">✕</div>
+  <button onclick="startMode('normal')">通常</button>
+  <button onclick="startMode('timer15')">15秒</button>
+  <button onclick="openLog()">ログ</button>
+</div>
+
+<h1>しりとり∞</h1>
+
+<p>使用語数: <span id="count">0</span></p>
+<p>前回: <span id="prev">なし</span></p>
+<p>次の文字: <span id="nextChar">-</span></p>
+<div id="timer" style="font-size:24px;"></div>
+<p id="msg" style="color:#ff9500;"></p>
+
+<input id="inp" placeholder="単語を入力">
+<button onclick="submitWord()">送信</button>
+<button onclick="surrender()">降参</button>
+<button onclick="saveSuspend()">中断</button>
+
+<ul id="wordList"></ul>
+
+<!-- ログ -->
+<div id="logScreen" style="display:none;">
+  <h2>ログ</h2>
+  <ul id="logs"></ul>
+  <button onclick="closeLog()">閉じる</button>
+</div>
+
+<script>
+let words=[], mode="normal", nextChar=null, timer=null, timeLeft=15.0;
+
+/* -------------------------
+      メニュー開閉
+--------------------------*/
+function toggleMenu(){
+  document.querySelector("#menu").classList.toggle("open");
+}
+
+/* -------------------------
+      モード切替
+--------------------------*/
+function startMode(m){
+  mode=m;
+  resetGame();
+  toggleMenu();
+}
+
+/* -------------------------
+      ゲーム初期化
+--------------------------*/
+function resetGame(){
+  words=[];
+  nextChar = randomStartChar();
+  updateUI();
+  if(mode==="timer15") startTimer();
+}
+
+/* -------------------------
+      ランダム開始文字
+--------------------------*/
+function randomStartChar(){
+  const chars = "あいうえおかきくけこさしすせそたちつてと\
+なにぬねのはひふへほまみむめもやゆよらりるれろわ";
+  return chars[Math.floor(Math.random()*chars.length)];
+}
+
+/* -------------------------
+      タイマー
+--------------------------*/
+function startTimer(){
+  timeLeft=15.0;
+  document.querySelector("#timer").textContent=timeLeft.toFixed(1);
+  if(timer) clearInterval(timer);
+  timer=setInterval(()=>{
+    timeLeft-=0.1;
+    document.querySelector("#timer").textContent=timeLeft.toFixed(1);
+    if(timeLeft<=0){
+      clearInterval(timer);
+      finish();
+    }
+  },100);
+}
+
+/* -------------------------
+      Enter で送信
+--------------------------*/
+document.querySelector("#inp").addEventListener("keydown",e=>{
+  if(e.key==="Enter") submitWord();
+});
+
+/* -------------------------
+      単語送信
+--------------------------*/
+function submitWord(){
+  let w=document.querySelector("#inp").value.trim();
+  w = kanaToHira(w);
+
+ if(!/^[\u3041-\u3096ー]+$/.test(w)){
+    msg("使えない文字です");
+    return;
+}
+
+  if(words.includes(w)){
+    msg("このゲームですでに使った単語です");
+    return;
+  }
+
+  if(w.endsWith("ん")){
+    msg("『ん』で終わる単語は使えません");
+    return;
+  }
+
+  /* 部分一致で判定（拗音対応の nextChar をサポート） */
+  if(nextChar && !w.startsWith(nextChar)){
+    msg("開始文字が違います（次は「"+nextChar+"」）");
+    return;
+  }
+
+  let last = getLastMora(w);
+  words.push(w);
+  nextChar = last;
+
+  document.querySelector("#inp").value="";
+  msg("");
+  updateUI();
+  if(mode==="timer15") startTimer();
+}
+
+/* -------------------------
+      カタカナ → ひらがな
+--------------------------*/
+function kanaToHira(str){
+  // 既にひらがなならそのまま。カタカナ文字は変換する。
+  return str.replace(/[ァ-ヴー]/g, s=>{
+    // 長音（ー）はそのまま返す
+    if(s==='ー') return 'ー';
+    // 'ヴ' (U+30F4) を 'ゔ' に変換できるよう通常変換
+    return String.fromCharCode(s.charCodeAt(0)-0x60);
+  });
+}
+
+/* -------------------------
+      モーラ辞書（拡張：ゔ-* を追加）
+--------------------------*/
+const MORA_LIST = [
+"きゃ","きゅ","きょ","ぎゃ","ぎゅ","ぎょ",
+"しゃ","しゅ","しょ","じゃ","じゅ","じょ",
+"ちゃ","ちゅ","ちょ","ぢゃ","ぢゅ","ぢょ",
+"にゃ","にゅ","にょ","ひゃ","ひゅ","ひょ",
+"びゃ","びゅ","びょ","ぴゃ","ぴゅ","ぴょ",
+"みゃ","みゅ","みょ","りゃ","りゅ","りょ",
+"つぁ","つぃ","つぇ","つぉ","てゃ","てぃ",
+"てゅ","てょ","でゃ","でぃ","でゅ","でょ",
+"しぇ","じぇ","ちぇ","にぇ","ひぇ","びぇ",
+"ぴぇ","みぇ","りぇ",
+"ふぁ","ふぃ","ふぇ","ふぉ","ふゅ",
+"うぁ","うぃ","うぇ","うぉ","ふぁ","ふぃ","ふぇ","ふぉ",
+"ゔぁ","ゔぃ","ゔぇ","ゔぉ","ゔゃ","ゔゅ","ゔょ",
+"ぁ","ぃ","ぅ","ぇ","ぉ","ゃ","ゅ","ょ","っ"
+];
+
+/* -------------------------
+      最後のモーラ取得
+--------------------------*/
+function getLastMora(w){
+  let chars=[...w];
+
+  // 長音が最後なら取り除いて前のモーラを見る
+  if(chars.length>0 && chars[chars.length-1]==="ー"){
+    chars.pop();
+  }
+  if(chars.length===0) return "";
+
+  // まず後ろ2文字（拗音など）をチェック
+  let last2 = chars.slice(-2).join("");
+  let last1 = chars.slice(-1).join("");
+
+  // 2文字モーラ（拗音やゔぁ等）
+  if(MORA_LIST.includes(last2)) return last2;
+
+  // 1文字モーラ
+  return last1;
+}
+
+/* -------------------------
+      メッセージ
+--------------------------*/
+function msg(t){
+  document.querySelector("#msg").textContent=t;
+}
+
+/* -------------------------
+      UI更新
+--------------------------*/
+function updateUI(){
+  document.querySelector("#count").textContent=words.length;
+  document.querySelector("#prev").textContent=words[words.length-1]||"なし";
+  document.querySelector("#nextChar").textContent=nextChar||"-";
+
+  let ul=document.querySelector("#wordList");
+  ul.innerHTML="";
+  words.forEach(w=>{
+    let li=document.createElement("li");
+    li.textContent=w;
+    ul.appendChild(li);
+  });
+}
+
+/* -------------------------
+      降参
+--------------------------*/
+function surrender(){
+  if(confirm("本当に降参しますか？")) {
+    localStorage.removeItem("suspend");   // ← 追加！
+    saveLog(words.length);
+    showResult();
+  }
+}
+
+/* -------------------------
+      リザルト
+--------------------------*/
+function finish(){
+  saveLog(words.length);
+  localStorage.removeItem("suspend");   // ← 追加！
+  alert("使用語数: "+words.length);
+  resetGame();
+}
+
+/* -------------------------
+      ログ保存
+--------------------------*/
+function saveLog(n){
+  let logs=JSON.parse(localStorage.getItem("logs")||"[]");
+  logs.unshift({n:n, date:new Date().toLocaleString(), mode:mode});
+  logs=logs.slice(0,50);
+  localStorage.setItem("logs",JSON.stringify(logs));
+}
+
+/* -------------------------
+      ログ開閉
+--------------------------*/
+function openLog(){
+  let logs=JSON.parse(localStorage.getItem("logs")||"[]");
+  let ul=document.querySelector("#logs");
+  ul.innerHTML="";
+  logs.forEach(l=>{
+    let li=document.createElement("li");
+    li.textContent=l.date+" : "+l.mode+" : "+l.n;
+    ul.appendChild(li);
+  });
+  document.querySelector("#logScreen").style.display="block";
+}
+
+function closeLog(){
+  document.querySelector("#logScreen").style.display="none";
+}
+
+/* -------------------------
+      中断データ保存
+--------------------------*/
+function saveSuspend(){
+  localStorage.setItem("suspend",
+    JSON.stringify({words,mode,nextChar})
+  );
+  msg("中断データを保存しました");
+}
+
+/* -------------------------
+      再開処理
+--------------------------*/
+window.onload=()=>{
+  let s=localStorage.getItem("suspend");
+  if(s){
+    if(confirm("中断データがあります。再開しますか？")){
+      let d=JSON.parse(s);
+      words=d.words; mode=d.mode; nextChar=d.nextChar;
+      updateUI();
+      if(mode==="timer15") startTimer();
+     } else {
+      resetGame();
+    }
+  } else {
+    resetGame();
+  } 
+　 document.getElementById("close-result").onclick = () => {
+    document.getElementById("result-screen").style.display = "none";
+    resetGame();
+  };
+
+};
+// ===== Result Screen Logic =====
+function showResult() {
+    const used = words.length;
+
+    // 最頻出文字計算
+    let freq = {};
+    words.join("").split("").forEach(c=>{
+        if (!freq[c]) freq[c]=0;
+        freq[c]++;
+    });
+    let topChar = Object.entries(freq).sort((a,b)=>b[1]-a[1])[0];
+
+    // pick 3 random words
+    let picks = [...words];
+    for (let i=picks.length-1;i>0;i--){
+        const j = Math.floor(Math.random()*(i+1));
+        [picks[i], picks[j]] = [picks[j], picks[i]];
+    }
+    picks = picks.slice(0,3);
+
+    // Update text
+    document.getElementById("result-count").innerText = `今回の使用単語数：${used}`;
+    document.getElementById("result-top-char").innerText = topChar ? `最も使った文字：${topChar[0]}（${topChar[1]}回）` : "";
+
+    // Picks
+    const ul = document.getElementById("result-picks");
+    ul.innerHTML = "";
+    picks.forEach(w=>{
+        const li = document.createElement("li");
+        li.innerText = w;
+        ul.appendChild(li);
+    });
+
+    // Graph
+    drawResultChart();
+
+    // show screen
+    document.getElementById("result-screen").style.display = "block";
+}
+
+// Hide
+
+// ===== Draw chart =====
+function drawResultChart(){
+    const canvas = document.getElementById("result-chart");
+    if(!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // ログ取得（saveLog は unshift で最新を先頭にしている想定）
+    const logs = JSON.parse(localStorage.getItem("logs") || "[]");
+
+    // 最新5件を取り出し、古い→新の順に並べる（右が最新）
+    const recent = logs.slice(0,5).reverse(); // logs[0] が最新なら slice(0,5).reverse() が正解
+
+    // 数値配列に正規化（オブジェクト形式 {n: NUM} を想定）
+    const vals = recent.map(l => {
+        if (typeof l === "number") return l;
+        if (l && typeof l.n === "number") return l.n;
+        return 0;
+    });
+
+    if(vals.length === 0) {
+        // ログが無ければキャンバスに「データなし」を描く（任意）
+        ctx.fillStyle = "#888";
+        ctx.font = "14px sans-serif";
+        ctx.fillText("記録がありません", 10, 20);
+        return;
+    }
+
+    // スケール計算（最大値が0の時は1にして割り算エラー回避）
+    const max = Math.max(...vals);
+    const safeMax = max === 0 ? 1 : max;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const step = w / (vals.length + 1);
+
+    // 背景グリッド（任意だと見やすい）
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.lineWidth = 1;
+    for(let i=0;i<=4;i++){
+        const y = (h/4)*i;
+        ctx.beginPath();
+        ctx.moveTo(0,y);
+        ctx.lineTo(w,y);
+        ctx.stroke();
+    }
+
+    // 折れ線
+    ctx.strokeStyle = "#f60";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    vals.forEach((v,i)=>{
+        const x = step * (i+1);
+        const y = h - (v / safeMax) * h * 0.9; // 上に余白10%
+        if(i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+
+    // 点を描画
+    ctx.fillStyle = "#fff";
+    vals.forEach((v,i)=>{
+        const x = step * (i+1);
+        const y = h - (v / safeMax) * h * 0.9;
+        ctx.beginPath();
+        ctx.arc(x,y,4,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    // x 軸ラベル（最新＝右） — 任意で日付など出すなら recent の date を使う
+    ctx.fillStyle = "#bbb";
+    ctx.font = "12px sans-serif";
+    vals.forEach((v,i)=>{
+        const x = step * (i+1);
+        const label = ""; // ここに recent[i].date など入れられる
+        if(label) ctx.fillText(label, x-20, h-4);
+    });
+}
+
+        </script>
+<!-- ===== Result Screen ===== -->
+<div id="result-screen" style="display:none; position:fixed; inset:0; background:#000d;
+backdrop-filter:blur(4px); padding:20px; color:white; overflow-y:auto;">
+
+     <h2 style="text-align:center; color:#f60;">RESULT</h2>
+    <div style="max-width:600px; margin:0 auto 40px auto; background:#111;
+padding:20px; border-radius:12px; border:2px solid #f60;">
+
+    <p id="result-count" style="font-size:22px; text-align:center; margin:10px 0;"></p>
+    <p id="result-top-char" style="text-align:center;"></p>
+
+    <h3 style="margin-top:20px;">直近5回の使用単語数</h3>
+    <canvas id="result-chart" width="400" height="200" style="background:#222; border-radius:8px;"></canvas>
+
+    <h3 style="margin-top:20px;">今回のピックアップ単語</h3>
+    <ul id="result-picks" style="list-style:none; padding:0;"></ul>
+
+    <button id="close-result" style="width:100%; padding:12px; margin-top:20px; background:#f60; border:none; color:white; border-radius:10px; font-size:18px;">
+      閉じる
+    </button>
+  </div>
+
+</div>
+
+</body>
+</html>　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　
